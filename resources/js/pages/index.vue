@@ -147,11 +147,18 @@ const kirimData = async (data, aksi, count, next) => {
       // onResponse tidak jalan dan rantai kirim berhenti diam-diam dengan
       // tombol tetap loading. Tangkap errornya dan tampilkan notif.
       async onResponseError({ response }) {
+        // REVISI 09/12/2026: jangan cuma tampil "Server error (500)".
+        // Pakai pesan detail dari server kalau ada (text / message / detail),
+        // kalau tidak ada baru tampil status + arahan cek log.
+        const d = response?._data;
+        const detailText = (d && typeof d === 'object')
+          ? (d.text || d.message || d.detail?.message || (d.detail?.status ? 'e-Rapor membalas HTTP ' + d.detail.status : ''))
+          : (typeof d === 'string' ? d : '');
         notif.value = {
           icon: 'tabler-xbox-x',
           color: 'error',
           title: 'Gagal!',
-          text: 'Server error (' + (response?.status || '') + ') saat kirim data. Rantai kirim berhenti, cek storage/logs/laravel.log.',
+          text: detailText || ('Server error (' + (response?.status || '') + ') saat kirim data. Rantai kirim berhenti, cek storage/logs/laravel.log di laptop dan log e-Rapor di VPS.'),
         };
         isAlertVisible.value = true;
         btnLoading.value = false;
@@ -213,11 +220,15 @@ const storeUrl = async () => {
     // FIX: kalau Simpan URL mengembalikan 500 (bug $data di aksi 'url'),
     // tampilkan error, jangan diam saja.
     async onResponseError({ response }) {
+      const d = response?._data;
+      const detailText = (d && typeof d === 'object')
+        ? (d.text || d.message || '')
+        : (typeof d === 'string' ? d : '');
       notif.value = {
         icon: 'tabler-xbox-x',
         color: 'error',
         title: 'Gagal!',
-        text: 'Server error (' + (response?.status || '') + ') saat menyimpan URL. Cek storage/logs/laravel.log.',
+        text: detailText || ('Server error (' + (response?.status || '') + ') saat menyimpan URL. Cek storage/logs/laravel.log.'),
       };
       isAlertVisible.value = true;
       btnLoading.value = false;
