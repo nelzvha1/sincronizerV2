@@ -149,7 +149,7 @@ const kirimData = async (data, aksi, count, next) => {
       async onResponseError({ response }) {
         // REVISI 09/12/2026: jangan cuma tampil "Server error (500)".
         // Pakai pesan detail dari server kalau ada (text / message / detail),
-        // kalau tidak ada baru tampil status + arahan cek log.
+        // kalau tidak ada baru tampil status saja.
         const d = response?._data;
         const detailText = (d && typeof d === 'object')
           ? (d.text || d.message || d.detail?.message || (d.detail?.status ? 'e-Rapor membalas HTTP ' + d.detail.status : ''))
@@ -158,7 +158,7 @@ const kirimData = async (data, aksi, count, next) => {
           icon: 'tabler-xbox-x',
           color: 'error',
           title: 'Gagal!',
-          text: detailText || ('Server error (' + (response?.status || '') + ') saat kirim data. Rantai kirim berhenti, cek storage/logs/laravel.log di laptop dan log e-Rapor di VPS.'),
+          text: detailText || ('Server error (' + (response?.status || '') + ') saat kirim data. Rantai kirim berhenti.'),
         };
         isAlertVisible.value = true;
         btnLoading.value = false;
@@ -228,7 +228,7 @@ const storeUrl = async () => {
         icon: 'tabler-xbox-x',
         color: 'error',
         title: 'Gagal!',
-        text: detailText || ('Server error (' + (response?.status || '') + ') saat menyimpan URL. Cek storage/logs/laravel.log.'),
+        text: detailText || ('Server error (' + (response?.status || '') + ') saat menyimpan URL.'),
       };
       isAlertVisible.value = true;
       btnLoading.value = false;
