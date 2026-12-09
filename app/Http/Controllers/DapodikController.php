@@ -329,7 +329,7 @@ class DapodikController extends Controller
             'jumlah' => $jumlah,
             'table_sync' => $table_sync,
             'error' => $error,
-            'cek_sekolah' => ($user->sekolah_id && $user->erapor && $user->erapor->url_erapor) ? cekSekolah([
+            'cek_sekolah' => ($user->sekolah_id && $user->sekolah && $user->erapor && $user->erapor->url_erapor) ? cekSekolah([
                 'sekolah_id' => $user->sekolah_id,
                 'npsn' => $user->sekolah->npsn,
                 'table' => 'cek_sekolah',
@@ -370,6 +370,10 @@ class DapodikController extends Controller
     
     private function periode_aktif(){
         $find = Semester::where('periode_aktif', 1)->first();
+        if (!$find) {
+            // FIX: first() bisa null kalau tidak ada semester aktif; akses langsung fatal.
+            return [null, null];
+        }
         $data = [$find->tanggal_mulai, $find->tanggal_selesai];
         return $data;
     }
@@ -399,6 +403,16 @@ class DapodikController extends Controller
             $user->pengguna_id = (request()->pengguna_id) ? request()->pengguna_id : $this->get_pengguna();
             $user->save();
         }
+        if (!$dapodik) {
+            // FIX: $sekolah hanya diisi di dalam if ($dapodik) di atas, dan
+            // $dapodik->npsn fatal kalau $dapodik null. Kembalikan error yang jelas.
+            return response()->json([
+                'icon' => 'tabler-xbox-x',
+                'color' => 'error',
+                'title' => 'Gagal!',
+                'text' => 'Sekolah tidak ditemukan di Dapodik',
+            ], 404);
+        }
         $data = [
             'sekolah' => $sekolah,
             'npsn' => $dapodik->npsn,
@@ -414,6 +428,17 @@ class DapodikController extends Controller
         $sekolah_id = request()->sekolah_id;
         $items = [];
         $next = FALSE;
+        // FIX 09/12/2026: $data harus selalu terdefinisi sebelum return di akhir fungsi.
+        // Sebelumnya, kalau aksi == 'url', $data tidak pernah diisi (kodenya dikomentari),
+        // sehingga return response()->json($data) di baris 492 crash:
+        // "Undefined variable $data" dan rantai kirim berhenti di langkah pertama.
+        $data = [
+            'icon' => 'tabler-xbox-x',
+            'color' => 'error',
+            'title' => 'Gagal!',
+            'text' => 'Aksi tidak dikenal',
+            'next' => FALSE,
+        ];
         if(request()->aksi){
             $data_sync = [
                 'sekolah_id' => $sekolah_id,
@@ -425,22 +450,24 @@ class DapodikController extends Controller
             if(request()->aksi == 'url'){
                 $update = Sekolah::where('sekolah_id', request()->sekolah_id)->update(['url_erapor' => request()->url_erapor]);
                 $items = getSekolah(request()->sekolah_id, request()->tahun_ajaran_id);
-                /*if($update){
+                // FIX 09/12/2026: blok di bawah ini sebelumnya dikomentari semua (/* ... */),
+                // jadi $data tidak pernah diisi dan fungsi crash di return akhir.
+                // Catatan: $update adalah jumlah baris yang berubah, jadi bisa 0 kalau
+                // URL-nya sama seperti sebelumnya - itu bukan gagal. Selama sekolah
+                // ditemukan / getSekolah() jalan tanpa exception, anggap berhasil.
+                // $items dipakai kalau getSekolah() mengembalikan array respons.
+                if (is_array($items) && isset($items['icon'])) {
+                    $data = $items;
+                    $data['next'] = $data['next'] ?? 'ptk';
+                } else {
                     $data = [
                         'icon' => 'tabler-check',
                         'color' => 'success',
                         'title' => 'Berhasil!',
                         'text' => 'URL e-Rapor SMK v8 berhasil disimpan',
-                    ];    
-                } else {
-                    $data = [
-                        'color' => 'error',
-                        'icon' => 'tabler-xbox-x',
-                        'title' => 'Gagal!',
-                        'text' => 'Sekolah tidak ditemukan',
+                        'next' => 'ptk',
                     ];
                 }
-                return response()->json($data);*/
             }
             if(request()->aksi == 'ptk'){
                 $data_sync['text'] = request()->count.' Data PTK';
