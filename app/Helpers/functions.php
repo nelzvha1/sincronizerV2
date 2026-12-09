@@ -25,10 +25,13 @@ function decryptor($str){
 }
 function jenis_keluar($query, $status, $sekolah_id, $semester_id){
     if($status){
-        $query->whereNotIn('jenis_keluar_id', ['2', '3', '4', '5', '6', '7', '8', '9']);
-        $query->where('soft_delete', 0);
-        $query->where('sekolah_id', $sekolah_id);
-        $query->orWhereNull('jenis_keluar_id');
+        // FIX: orWhereNull di kode lama tidak dikelompokkan, jadi logika OR-nya
+        // bisa bocor ke kondisi lain. Dibungkus closure supaya jelas:
+        // (jenis_keluar TIDAK 2-9 ATAU masih null) DAN soft_delete=0 DAN sekolah_id=X
+        $query->where(function($q){
+            $q->whereNotIn('jenis_keluar_id', ['2', '3', '4', '5', '6', '7', '8', '9']);
+            $q->orWhereNull('jenis_keluar_id');
+        });
         $query->where('soft_delete', 0);
         $query->where('sekolah_id', $sekolah_id);
     } else {
@@ -40,6 +43,10 @@ function jenis_keluar($query, $status, $sekolah_id, $semester_id){
 }
 function periode_aktif($semester_id){
     $find = Semester::find($semester_id);
+    if (!$find) {
+        // FIX: Semester::find() bisa null; akses ->tanggal_mulai langsung fatal.
+        return [null, null];
+    }
     $data = [$find->tanggal_mulai, $find->tanggal_selesai];
     return $data;
 }
@@ -47,6 +54,7 @@ function getSekolah($sekolah_id, $tahun_ajaran_id){
     return Sekolah::find($sekolah_id);
 }
 function getPtk($sekolah_id, $tahun_ajaran_id, $data_sync){
+    $gagal = null; // FIX: menampung hasil kirimDapodik yang gagal
     Ptk::with([
         'ptk_terdaftar' => function($query) use ($sekolah_id, $tahun_ajaran_id){
             $query->where('sekolah_id', $sekolah_id);
@@ -74,10 +82,20 @@ function getPtk($sekolah_id, $tahun_ajaran_id, $data_sync){
             $query->whereNull('jenis_keluar_id');
             $query->where('soft_delete', 0);
         });
-    })->orderBy('ptk_id')->chunk(500, function($items) use ($data_sync){
+    })->orderBy('ptk_id')->chunk(500, function($items) use ($data_sync, &$gagal){
         $data_sync['json'] = prepare_send(json_encode($items));
-        kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        // FIX: hasil kirimDapodik() di kode lama dibuang begitu saja, jadi
+        // chunk yang ditolak e-Rapor tetap dilaporkan "Berhasil!".
+        $hasil = kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        if (($hasil['color'] ?? '') === 'error') {
+            $gagal = $hasil;
+            return false; // hentikan chunk berikutnya, jangan lanjut kirim
+        }
     });
+    // FIX: kalau ada chunk yang gagal, laporkan gagal itu — jangan klaim berhasil.
+    if ($gagal) {
+        return $gagal;
+    }
     return [
         'icon' => 'tabler-check',
         'color' => 'success',
@@ -87,6 +105,7 @@ function getPtk($sekolah_id, $tahun_ajaran_id, $data_sync){
     ];
 }
 function getRombonganBelajar($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
+    $gagal = null; // FIX: menampung hasil kirimDapodik yang gagal
     RombonganBelajar::with([
         'jurusan_sp' => function($query){
             $query->where('soft_delete', 0);
@@ -114,10 +133,20 @@ function getRombonganBelajar($sekolah_id, $tahun_ajaran_id, $semester_id, $data_
 		$query->where('sekolah_id', $sekolah_id);
         $query->whereIn('jenis_rombel', [1, 8, 9, 16]);
         $query->where('soft_delete', 0);
-    })->orderBy('rombongan_belajar_id')->chunk(500, function($items) use ($data_sync){
+    })->orderBy('rombongan_belajar_id')->chunk(500, function($items) use ($data_sync, &$gagal){
         $data_sync['json'] = prepare_send(json_encode($items));
-        kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        // FIX: hasil kirimDapodik() di kode lama dibuang begitu saja, jadi
+        // chunk yang ditolak e-Rapor tetap dilaporkan "Berhasil!".
+        $hasil = kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        if (($hasil['color'] ?? '') === 'error') {
+            $gagal = $hasil;
+            return false; // hentikan chunk berikutnya, jangan lanjut kirim
+        }
     });
+    // FIX: kalau ada chunk yang gagal, laporkan gagal itu — jangan klaim berhasil.
+    if ($gagal) {
+        return $gagal;
+    }
     return [
         'icon' => 'tabler-check',
         'color' => 'success',
@@ -127,6 +156,7 @@ function getRombonganBelajar($sekolah_id, $tahun_ajaran_id, $semester_id, $data_
     ];
 }
 function getPd($status, $sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
+    $gagal = null; // FIX: menampung hasil kirimDapodik yang gagal
     PesertaDidik::with([
         'anggota_rombel' => function($query) use ($sekolah_id, $tahun_ajaran_id, $semester_id){
             $query->where('soft_delete', 0);
@@ -196,10 +226,20 @@ function getPd($status, $sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync)
                 });
             });
         });
-    })->orderBy('peserta_didik_id')->chunk(500, function($items) use ($data_sync){
+    })->orderBy('peserta_didik_id')->chunk(500, function($items) use ($data_sync, &$gagal){
         $data_sync['json'] = prepare_send(json_encode($items));
-        kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        // FIX: hasil kirimDapodik() di kode lama dibuang begitu saja, jadi
+        // chunk yang ditolak e-Rapor tetap dilaporkan "Berhasil!".
+        $hasil = kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        if (($hasil['color'] ?? '') === 'error') {
+            $gagal = $hasil;
+            return false; // hentikan chunk berikutnya, jangan lanjut kirim
+        }
     });
+    // FIX: kalau ada chunk yang gagal, laporkan gagal itu — jangan klaim berhasil.
+    if ($gagal) {
+        return $gagal;
+    }
     return [
         'icon' => 'tabler-check',
         'color' => 'success',
@@ -209,6 +249,7 @@ function getPd($status, $sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync)
     ];
 }
 function getAnggotaPilihan($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
+    $gagal = null; // FIX: menampung hasil kirimDapodik yang gagal
     AnggotaRombel::with(['rombongan_belajar', 'pd' => function($query){
         $query->where('soft_delete', 0);
     }])->where(function($query) use ($sekolah_id, $tahun_ajaran_id, $semester_id){
@@ -233,10 +274,20 @@ function getAnggotaPilihan($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sy
             $query->whereNull('jenis_keluar_id');
         });
         $query->where('soft_delete', 0);
-    })->orderBy('anggota_rombel_id')->chunk(500, function($items) use ($data_sync){
+    })->orderBy('anggota_rombel_id')->chunk(500, function($items) use ($data_sync, &$gagal){
         $data_sync['json'] = prepare_send(json_encode($items));
-        kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        // FIX: hasil kirimDapodik() di kode lama dibuang begitu saja, jadi
+        // chunk yang ditolak e-Rapor tetap dilaporkan "Berhasil!".
+        $hasil = kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        if (($hasil['color'] ?? '') === 'error') {
+            $gagal = $hasil;
+            return false; // hentikan chunk berikutnya, jangan lanjut kirim
+        }
     });
+    // FIX: kalau ada chunk yang gagal, laporkan gagal itu — jangan klaim berhasil.
+    if ($gagal) {
+        return $gagal;
+    }
     return [
         'icon' => 'tabler-check',
         'color' => 'success',
@@ -246,6 +297,7 @@ function getAnggotaPilihan($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sy
     ];
 }
 function getEkskul($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
+    $gagal = null; // FIX: menampung hasil kirimDapodik yang gagal
     KelasEkskul::with([
         'rombongan_belajar' => function($query) use ($sekolah_id, $tahun_ajaran_id, $semester_id){
             $query->where('soft_delete', 0);
@@ -280,10 +332,20 @@ function getEkskul($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
                 });
             });
         });
-    })->orderBy('id_kelas_ekskul')->chunk(500, function($items) use ($data_sync){
+    })->orderBy('id_kelas_ekskul')->chunk(500, function($items) use ($data_sync, &$gagal){
         $data_sync['json'] = prepare_send(json_encode($items));
-        kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        // FIX: hasil kirimDapodik() di kode lama dibuang begitu saja, jadi
+        // chunk yang ditolak e-Rapor tetap dilaporkan "Berhasil!".
+        $hasil = kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        if (($hasil['color'] ?? '') === 'error') {
+            $gagal = $hasil;
+            return false; // hentikan chunk berikutnya, jangan lanjut kirim
+        }
     });
+    // FIX: kalau ada chunk yang gagal, laporkan gagal itu — jangan klaim berhasil.
+    if ($gagal) {
+        return $gagal;
+    }
     return [
         'icon' => 'tabler-check',
         'color' => 'success',
@@ -293,6 +355,7 @@ function getEkskul($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
     ];
 }
 function getPembelajaran($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
+    $gagal = null; // FIX: menampung hasil kirimDapodik yang gagal
     Pembelajaran::withWhereHas('ptk_terdaftar', function($query) use ($sekolah_id, $tahun_ajaran_id, $semester_id){
         $query->where('ptk.soft_delete', 0);
         $query->where('ptk_terdaftar.soft_delete', 0);
@@ -390,10 +453,20 @@ function getPembelajaran($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync
                 });
             });
         });
-    })->orderBy('pembelajaran_id')->chunk(500, function($items) use ($data_sync){
+    })->orderBy('pembelajaran_id')->chunk(500, function($items) use ($data_sync, &$gagal){
         $data_sync['json'] = prepare_send(json_encode($items));
-        kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        // FIX: hasil kirimDapodik() di kode lama dibuang begitu saja, jadi
+        // chunk yang ditolak e-Rapor tetap dilaporkan "Berhasil!".
+        $hasil = kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        if (($hasil['color'] ?? '') === 'error') {
+            $gagal = $hasil;
+            return false; // hentikan chunk berikutnya, jangan lanjut kirim
+        }
     });
+    // FIX: kalau ada chunk yang gagal, laporkan gagal itu — jangan klaim berhasil.
+    if ($gagal) {
+        return $gagal;
+    }
     return [
         'icon' => 'tabler-check',
         'color' => 'success',
@@ -403,6 +476,7 @@ function getPembelajaran($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync
     ];
 }
 function getAnggotaEkskul($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
+    $gagal = null; // FIX: menampung hasil kirimDapodik yang gagal
     AnggotaRombel::with(['rombongan_belajar', 'pd' => function($query) use ($sekolah_id, $tahun_ajaran_id, $semester_id){
         $query->where('soft_delete', 0);
         $query->whereHas('registrasi_peserta_didik', function($query) use ($sekolah_id, $tahun_ajaran_id, $semester_id){
@@ -468,10 +542,20 @@ function getAnggotaEkskul($sekolah_id, $tahun_ajaran_id, $semester_id, $data_syn
                 $query->whereNull('jenis_keluar_id');
             });
         });
-    })->orderBy('anggota_rombel_id')->chunk(500, function($items) use ($data_sync){
+    })->orderBy('anggota_rombel_id')->chunk(500, function($items) use ($data_sync, &$gagal){
         $data_sync['json'] = prepare_send(json_encode($items));
-        kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        // FIX: hasil kirimDapodik() di kode lama dibuang begitu saja, jadi
+        // chunk yang ditolak e-Rapor tetap dilaporkan "Berhasil!".
+        $hasil = kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        if (($hasil['color'] ?? '') === 'error') {
+            $gagal = $hasil;
+            return false; // hentikan chunk berikutnya, jangan lanjut kirim
+        }
     });
+    // FIX: kalau ada chunk yang gagal, laporkan gagal itu — jangan klaim berhasil.
+    if ($gagal) {
+        return $gagal;
+    }
     return [
         'icon' => 'tabler-check',
         'color' => 'success',
@@ -481,6 +565,7 @@ function getAnggotaEkskul($sekolah_id, $tahun_ajaran_id, $semester_id, $data_syn
     ];
 }
 function getDudi($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
+    $gagal = null; // FIX: menampung hasil kirimDapodik yang gagal
     $data = Dudi::withWhereHas('mou', function($query) use ($sekolah_id, $tahun_ajaran_id, $semester_id){
         $query->where('soft_delete', 0);
         $query->where('sekolah_id', $sekolah_id);
@@ -500,10 +585,20 @@ function getDudi($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
                 },
             ]);
         }]);
-    })->orderBy('dudi_id')->chunk(500, function($items) use ($data_sync){
+    })->orderBy('dudi_id')->chunk(500, function($items) use ($data_sync, &$gagal){
         $data_sync['json'] = prepare_send(json_encode($items));
-        kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        // FIX: hasil kirimDapodik() di kode lama dibuang begitu saja, jadi
+        // chunk yang ditolak e-Rapor tetap dilaporkan "Berhasil!".
+        $hasil = kirimDapodik($data_sync, $data_sync['text'], $data_sync['next']);
+        if (($hasil['color'] ?? '') === 'error') {
+            $gagal = $hasil;
+            return false; // hentikan chunk berikutnya, jangan lanjut kirim
+        }
     });
+    // FIX: kalau ada chunk yang gagal, laporkan gagal itu — jangan klaim berhasil.
+    if ($gagal) {
+        return $gagal;
+    }
     return [
         'icon' => 'tabler-check',
         'color' => 'success',
@@ -511,10 +606,23 @@ function getDudi($sekolah_id, $tahun_ajaran_id, $semester_id, $data_sync){
         'text' => $data_sync['text'].' berhasil dikirim',
         'next' => $data_sync['next'],
     ];
-    return $data;
+    // FIX: `return $data;` di bawah ini dihapus — tidak pernah tercapai
+    // karena sudah return di atas, dan $data di sini cuma hasil chunk() (bool).
 }
 function kirimDapodik($data_sync, $text, $next, $url_erapor = NULL){
+    // FIX: $data selalu diinisialisasi, jadi return di akhir tidak pernah undefined.
+    $data = [
+        'color' => 'error',
+        'icon' => 'tabler-xbox-x',
+        'title' => 'Gagal!',
+        'text' => 'Gagal mengirim data ke e-Rapor',
+        'next' => FALSE,
+    ];
     $url_erapor = $url_erapor ?? request()->url_erapor;
+    if (!$url_erapor) {
+        $data['text'] = 'URL e-Rapor SMK v8 belum diisi';
+        return $data;
+    }
     try {
         $response = Http::withOptions([
             'verify' => false,
@@ -522,6 +630,10 @@ function kirimDapodik($data_sync, $text, $next, $url_erapor = NULL){
             'x-api-key' => $data_sync['sekolah_id'],
             'x-api-npsn' => $data_sync['npsn'],
         ])->retry(3, 100)->post($url_erapor.'/api/sinkronisasi/synchronizer', $data_sync);
+        // FIX: $response->json() mengembalikan ARRAY, bukan object.
+        // $result->message di kode lama selalu fatal ("Attempt to read property on array")
+        // tepat saat e-Rapor menolak data — yaitu saat error itu paling dibutuhkan.
+        // Akibatnya chunk() mati di tengah jalan dan siswa di chunk berikutnya tidak terkirim.
         $result = $response->json();
         if($response->successful()){
             $data = [
@@ -543,50 +655,49 @@ function kirimDapodik($data_sync, $text, $next, $url_erapor = NULL){
                 'color' => 'error',
                 'icon' => 'tabler-xbox-x',
                 'title' => 'Gagal!',
-                'text' => $result->message,
-                'errors' => $result->errors,
+                'text' => (is_array($result) ? ($result['message'] ?? null) : null) ?? 'e-Rapor menolak data (HTTP '.$response->status().')',
+                'errors' => (is_array($result) ? ($result['errors'] ?? null) : null),
                 'next' => FALSE,
                 'notif' => [
                     'color' => 'error',
                     'icon' => 'tabler-xbox-x',
                     'title' => 'Gagal!',
-                    'text' => 'Data Dapodik berhasil dikirim',
+                    'text' => 'Data Dapodik gagal dikirim',
                 ]
             ];
         }
-    } catch (RequestException $e) {
-        if ($e->response->status() === 401) {
-            $data = [
+    } catch (\Throwable $e) {
+        // FIX: sebelumnya hanya menangkap RequestException, padahal Http client
+        // tanpa ->throw() tidak melempar itu; gagal koneksi melempar ConnectionException
+        // dan $e->response bisa null sehingga $e->response->status() ikut fatal.
+        $status = ($e instanceof RequestException && $e->response) ? $e->response->status() : null;
+        $data = [
+            'color' => 'error',
+            'icon' => 'tabler-xbox-x',
+            'title' => 'Gagal!',
+            'text' => ($status === 401) ? 'Sekolah tidak ditemukan' : $e->getMessage(),
+            'next' => FALSE,
+            'notif' => [
                 'color' => 'error',
                 'icon' => 'tabler-xbox-x',
                 'title' => 'Gagal!',
-                'text' => 'Sekolah tidak ditemukan',
-                'notif' => [
-                    'color' => 'error',
-                    'icon' => 'tabler-xbox-x',
-                    'title' => 'Gagal!',
-                    'text' => 'Sekolah tidak ditemukan',
-                ]
-            ];
-        } else {
-            $data = [
-                'color' => 'error',
-                'icon' => 'tabler-xbox-x',
-                'title' => 'Gagal!',
-                'text' => $e->getMessage(),
-                'notif' => [
-                    'color' => 'error',
-                    'icon' => 'tabler-xbox-x',
-                    'title' => 'Gagal!',
-                    'text' => $e->getMessage(),
-                ]
-            ];
-        }
+                'text' => ($status === 401) ? 'Sekolah tidak ditemukan' : $e->getMessage(),
+            ]
+        ];
     }
     return $data;
 }
 function cekSekolah($data_sync, $url_erapor){
+    $data = [
+        'success' => FALSE,
+        'sekolah' => NULL,
+        'message' => NULL,
+    ];
     $url_erapor = $url_erapor ?? request()->url_erapor;
+    if (!$url_erapor) {
+        $data['message'] = 'URL e-Rapor SMK v8 belum diisi';
+        return $data;
+    }
     try {
         $response = Http::withOptions([
             'verify' => false,
@@ -608,25 +719,30 @@ function cekSekolah($data_sync, $url_erapor){
                 'message' => NULL,
             ];
         }
-    } catch (RequestException $e) {
-        if ($e->response->status() === 401) {
-            $data = [
-                'success' => FALSE,
-                'sekolah' => NULL,
-                'message' => 'Sekolah tidak ditemukan',
-            ];
-        } else {
-            $data = [
-                'success' => FALSE,
-                'sekolah' => NULL,
-                'message' => $e->getMessage(),
-            ];
-        }
+    } catch (\Throwable $e) {
+        // FIX: sama seperti kirimDapodik — tangkap semua error, dan jangan
+        // panggil $e->response->status() kalau response-nya null.
+        $status = ($e instanceof RequestException && $e->response) ? $e->response->status() : null;
+        $data = [
+            'success' => FALSE,
+            'sekolah' => NULL,
+            'message' => ($status === 401) ? 'Sekolah tidak ditemukan' : $e->getMessage(),
+        ];
     }
     return $data;
 }
 function registrasi($data_sync){
+    $data = [
+        'color' => 'error',
+        'icon' => 'tabler-xbox-x',
+        'title' => 'Gagal!',
+        'text' => 'Registrasi Gagal. Silahkan coba beberapa saat lagi!',
+    ];
     $url_erapor = $data_sync['url_erapor'] ?? request()->url_erapor;
+    if (!$url_erapor) {
+        $data['text'] = 'URL e-Rapor SMK v8 belum diisi';
+        return $data;
+    }
     try {
         $response = Http::withOptions([
             'verify' => false,
@@ -642,22 +758,16 @@ function registrasi($data_sync){
                 'text' => 'Registrasi Gagal. Silahkan coba beberapa saat lagi!',
             ];
         }
-    } catch (RequestException $e) {
-        if ($e->response->status() === 401) {
-            $data = [
-                'color' => 'error',
-                'icon' => 'tabler-xbox-x',
-                'title' => 'Gagal!',
-                'text' => 'Sekolah tidak ditemukan',
-            ];
-        } else {
-            $data = [
-                'color' => 'error',
-                'icon' => 'tabler-xbox-x',
-                'title' => 'Error!',
-                'text' => $e->getMessage(),
-            ];
-        }
+    } catch (\Throwable $e) {
+        // FIX: sama seperti kirimDapodik — tangkap semua error, dan jangan
+        // panggil $e->response->status() kalau response-nya null.
+        $status = ($e instanceof RequestException && $e->response) ? $e->response->status() : null;
+        $data = [
+            'color' => 'error',
+            'icon' => 'tabler-xbox-x',
+            'title' => ($status === 401) ? 'Gagal!' : 'Error!',
+            'text' => ($status === 401) ? 'Sekolah tidak ditemukan' : $e->getMessage(),
+        ];
     }
     return $data;
 }
