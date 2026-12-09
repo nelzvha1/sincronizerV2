@@ -1,5 +1,6 @@
 <?php
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Http\Client\RequestException;
 use App\Models\Sekolah;
 use App\Models\Ptk;
@@ -651,18 +652,39 @@ function kirimDapodik($data_sync, $text, $next, $url_erapor = NULL){
                 ]
             ];
         } else {
+            // REVISI 09/12/2026: jangan cuma tampil "HTTP 500" tanpa isi.
+            // Ambil pesan apa pun yang dikirim e-Rapor (message / error / errors),
+            // kalau tidak ada, tampilkan status + potongan isi balasan + URL + langkahnya,
+            // dan tulis lengkapnya ke laravel.log Synchronizer.
+            // Jujur: e-Rapor mode production biasanya cuma membalas "Server Error"
+            // tanpa detail SQL-nya. Detail aslinya (misal kerja_wali=15) hanya ada
+            // di log e-Rapor di VPS (/var/www/erapor/storage/logs/laravel.log),
+            // jadi notif harus menyebut itu, bukan berhenti di angka 500.
+            $status = $response->status();
+            $rawBody = trim(strip_tags((string) $response->body()));
+            $pesanErap = (is_array($result) ? ($result['message'] ?? $result['error'] ?? null) : null);
+            if (is_string($pesanErap) && trim($pesanErap) !== '' && strtolower(trim($pesanErap)) !== 'server error') {
+                $detail = $pesanErap;
+            } elseif ($rawBody !== '' && strtolower($rawBody) !== 'server error') {
+                $detail = mb_substr($rawBody, 0, 500);
+            } else {
+                $detail = 'e-Rapor membalas HTTP '.$status.' tanpa rincian (mode production). Cek log e-Rapor di VPS: /var/www/erapor/storage/logs/laravel.log, cari jam kirim ini.';
+            }
+            $teksGagal = $text.' gagal dikirim: '.$detail.' (HTTP '.$status.', '.$url_erapor.')';
+            Log::error('kirimDapodik gagal', ['text' => $text, 'url_erapor' => $url_erapor, 'status' => $status, 'message' => $pesanErap, 'errors' => (is_array($result) ? ($result['errors'] ?? null) : null), 'body' => mb_substr($rawBody, 0, 2000)]);
             $data = [
                 'color' => 'error',
                 'icon' => 'tabler-xbox-x',
                 'title' => 'Gagal!',
-                'text' => (is_array($result) ? ($result['message'] ?? null) : null) ?? 'e-Rapor menolak data (HTTP '.$response->status().')',
+                'text' => $teksGagal,
                 'errors' => (is_array($result) ? ($result['errors'] ?? null) : null),
+                'detail' => ['status' => $status, 'url_erapor' => $url_erapor, 'message' => $pesanErap, 'body' => mb_substr($rawBody, 0, 500)],
                 'next' => FALSE,
                 'notif' => [
                     'color' => 'error',
                     'icon' => 'tabler-xbox-x',
                     'title' => 'Gagal!',
-                    'text' => 'Data Dapodik gagal dikirim',
+                    'text' => $teksGagal,
                 ]
             ];
         }
@@ -670,18 +692,40 @@ function kirimDapodik($data_sync, $text, $next, $url_erapor = NULL){
         // FIX: sebelumnya hanya menangkap RequestException, padahal Http client
         // tanpa ->throw() tidak melempar itu; gagal koneksi melempar ConnectionException
         // dan $e->response bisa null sehingga $e->response->status() ikut fatal.
+        // REVISI 09/12/2026: jangan cuma tampil $e->getMessage() ("HTTP request
+        // returned status code 500:" yang kosong). Ambil isi balasan e-Rapor
+        // kalau ada, kalau tidak ada sebutkan itu + URL + langkahnya.
         $status = ($e instanceof RequestException && $e->response) ? $e->response->status() : null;
+        $rawBody = '';
+        $pesanErap = null;
+        if ($e instanceof RequestException && $e->response) {
+            $rawBody = trim(strip_tags((string) $e->response->body()));
+            $jsonErap = $e->response->json();
+            $pesanErap = (is_array($jsonErap) ? ($jsonErap['message'] ?? $jsonErap['error'] ?? null) : null);
+        }
+        if ($status === 401) {
+            $teksGagal = 'Sekolah tidak ditemukan di e-Rapor (HTTP 401, '.$url_erapor.')';
+        } elseif ($status) {
+            $detail = (is_string($pesanErap) && trim($pesanErap) !== '' && strtolower(trim($pesanErap)) !== 'server error')
+                ? $pesanErap
+                : (($rawBody !== '' && strtolower($rawBody) !== 'server error') ? mb_substr($rawBody, 0, 500) : 'e-Rapor membalas HTTP '.$status.' tanpa rincian (mode production). Cek log e-Rapor di VPS: /var/www/erapor/storage/logs/laravel.log, cari jam kirim ini.');
+            $teksGagal = $text.' gagal dikirim: '.$detail.' (HTTP '.$status.', '.$url_erapor.')';
+        } else {
+            $teksGagal = $text.' gagal dikirim: tidak bisa terhubung ke e-Rapor ('.$url_erapor.'): '.$e->getMessage();
+        }
+        Log::error('kirimDapodik gagal (exception)', ['text' => $text, 'url_erapor' => $url_erapor, 'status' => $status, 'exception' => get_class($e), 'message' => $e->getMessage(), 'erapor_message' => $pesanErap, 'body' => mb_substr($rawBody, 0, 2000)]);
         $data = [
             'color' => 'error',
             'icon' => 'tabler-xbox-x',
             'title' => 'Gagal!',
-            'text' => ($status === 401) ? 'Sekolah tidak ditemukan' : $e->getMessage(),
+            'text' => $teksGagal,
+            'detail' => ['status' => $status, 'url_erapor' => $url_erapor, 'message' => $pesanErap, 'exception' => get_class($e)],
             'next' => FALSE,
             'notif' => [
                 'color' => 'error',
                 'icon' => 'tabler-xbox-x',
                 'title' => 'Gagal!',
-                'text' => ($status === 401) ? 'Sekolah tidak ditemukan' : $e->getMessage(),
+                'text' => $teksGagal,
             ]
         ];
     }
@@ -713,10 +757,12 @@ function cekSekolah($data_sync, $url_erapor){
                 'message' => NULL,
             ];
         } else {
+            // REVISI 09/12/2026: sertakan status + pesan e-Rapor, jangan null saja.
+            $pesanErap = (is_array($result) ? ($result['message'] ?? $result['error'] ?? null) : null);
             $data = [
                 'success' => FALSE,
                 'sekolah' => NULL,
-                'message' => NULL,
+                'message' => $pesanErap ?? ('e-Rapor membalas HTTP '.$response->status().' ('.$url_erapor.')'),
             ];
         }
     } catch (\Throwable $e) {
@@ -726,7 +772,7 @@ function cekSekolah($data_sync, $url_erapor){
         $data = [
             'success' => FALSE,
             'sekolah' => NULL,
-            'message' => ($status === 401) ? 'Sekolah tidak ditemukan' : $e->getMessage(),
+            'message' => ($status === 401) ? 'Sekolah tidak ditemukan di e-Rapor (HTTP 401, '.$url_erapor.')' : ($status ? 'e-Rapor membalas HTTP '.$status.' ('.$url_erapor.'): '.$e->getMessage() : 'Tidak bisa terhubung ke e-Rapor ('.$url_erapor.'): '.$e->getMessage()),
         ];
     }
     return $data;
@@ -751,11 +797,16 @@ function registrasi($data_sync){
         if($response->successful()){
             $data = $result;
         } else {
+            // REVISI 09/12/2026: sertakan status + pesan e-Rapor, jangan cuma "coba lagi".
+            $pesanErap = (is_array($result) ? ($result['message'] ?? $result['error'] ?? null) : null);
+            $teksGagal = 'Registrasi gagal: '.($pesanErap ?? ('e-Rapor membalas HTTP '.$response->status().' ('.$url_erapor.')'));
+            Log::error('registrasi gagal', ['url_erapor' => $url_erapor, 'status' => $response->status(), 'message' => $pesanErap]);
             $data = [
                 'color' => 'error',
                 'icon' => 'tabler-xbox-x',
                 'title' => 'Gagal!',
-                'text' => 'Registrasi Gagal. Silahkan coba beberapa saat lagi!',
+                'text' => $teksGagal,
+                'detail' => ['status' => $response->status(), 'url_erapor' => $url_erapor, 'message' => $pesanErap],
             ];
         }
     } catch (\Throwable $e) {
@@ -766,7 +817,7 @@ function registrasi($data_sync){
             'color' => 'error',
             'icon' => 'tabler-xbox-x',
             'title' => ($status === 401) ? 'Gagal!' : 'Error!',
-            'text' => ($status === 401) ? 'Sekolah tidak ditemukan' : $e->getMessage(),
+            'text' => ($status === 401) ? 'Sekolah tidak ditemukan di e-Rapor (HTTP 401, '.$url_erapor.')' : ($status ? 'Registrasi gagal: e-Rapor membalas HTTP '.$status.' ('.$url_erapor.'): '.$e->getMessage() : 'Registrasi gagal: tidak bisa terhubung ke e-Rapor ('.$url_erapor.'): '.$e->getMessage()),
         ];
     }
     return $data;
