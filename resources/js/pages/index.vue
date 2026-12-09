@@ -143,6 +143,20 @@ const kirimData = async (data, aksi, count, next) => {
           sendMessage.value = null;
         }
       },
+      // FIX: kalau server mengembalikan 500 (misalnya kirimDapodik crash),
+      // onResponse tidak jalan dan rantai kirim berhenti diam-diam dengan
+      // tombol tetap loading. Tangkap errornya dan tampilkan notif.
+      async onResponseError({ response }) {
+        notif.value = {
+          icon: 'tabler-xbox-x',
+          color: 'error',
+          title: 'Gagal!',
+          text: 'Server error (' + (response?.status || '') + ') saat kirim data. Rantai kirim berhenti, cek storage/logs/laravel.log.',
+        };
+        isAlertVisible.value = true;
+        btnLoading.value = false;
+        sendMessage.value = null;
+      },
     });
   } else {
     let ptk = table_sync.value.find((s) => {
@@ -194,6 +208,19 @@ const storeUrl = async () => {
       let getData = response._data;
       notif.value = getData;
       isAlertVisible.value = true;
+      await fetchData();
+    },
+    // FIX: kalau Simpan URL mengembalikan 500 (bug $data di aksi 'url'),
+    // tampilkan error, jangan diam saja.
+    async onResponseError({ response }) {
+      notif.value = {
+        icon: 'tabler-xbox-x',
+        color: 'error',
+        title: 'Gagal!',
+        text: 'Server error (' + (response?.status || '') + ') saat menyimpan URL. Cek storage/logs/laravel.log.',
+      };
+      isAlertVisible.value = true;
+      btnLoading.value = false;
       await fetchData();
     },
   });
