@@ -30,8 +30,14 @@ class Update extends Command
         //exec("git pull origin main");
         exec("git config --global --add safe.directory C:/synchronizer/dataweb");
         exec("git stash");
-        exec("git pull https://github.com/masadi/synchronizer.git");
-        exec("git clean -df");
+        // FIX: kode lama pull dari https://github.com/masadi/synchronizer.git
+        // (repo itu tidak ada / bukan remote aplikasi ini) lalu menjalankan
+        // `git clean -df` yang MENGHAPUS semua file lokal yang belum di-commit
+        // — termasuk perbaikan lokal yang belum sempat di-commit.
+        // Sekarang pull dari remote yang sudah dikonfigurasi (origin/main),
+        // tanpa git clean, dan kembalikan stash setelah pull.
+        exec("git pull origin main");
+        exec("git stash pop");
         exec("composer update");
     }
 }
