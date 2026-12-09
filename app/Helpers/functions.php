@@ -654,12 +654,10 @@ function kirimDapodik($data_sync, $text, $next, $url_erapor = NULL){
         } else {
             // REVISI 09/12/2026: jangan cuma tampil "HTTP 500" tanpa isi.
             // Ambil pesan apa pun yang dikirim e-Rapor (message / error / errors),
-            // kalau tidak ada, tampilkan status + potongan isi balasan + URL + langkahnya,
-            // dan tulis lengkapnya ke laravel.log Synchronizer.
-            // Jujur: e-Rapor mode production biasanya cuma membalas "Server Error"
-            // tanpa detail SQL-nya. Detail aslinya (misal kerja_wali=15) hanya ada
-            // di log e-Rapor di VPS (/var/www/erapor/storage/logs/laravel.log),
-            // jadi notif harus menyebut itu, bukan berhenti di angka 500.
+            // kalau tidak ada, tampilkan status + potongan isi balasan + URL + langkahnya.
+            // REVISI 11:18 WIB: JANGAN tampilkan arahan "cek log" di notif.
+            // Log tetap ditulis ke laravel.log Synchronizer (Log::error di bawah),
+            // tapi notif hanya berisi kesalahan itu sendiri.
             $status = $response->status();
             $rawBody = trim(strip_tags((string) $response->body()));
             $pesanErap = (is_array($result) ? ($result['message'] ?? $result['error'] ?? null) : null);
@@ -668,7 +666,7 @@ function kirimDapodik($data_sync, $text, $next, $url_erapor = NULL){
             } elseif ($rawBody !== '' && strtolower($rawBody) !== 'server error') {
                 $detail = mb_substr($rawBody, 0, 500);
             } else {
-                $detail = 'e-Rapor membalas HTTP '.$status.' tanpa rincian (mode production). Cek log e-Rapor di VPS: /var/www/erapor/storage/logs/laravel.log, cari jam kirim ini.';
+                $detail = 'e-Rapor membalas HTTP '.$status.' tanpa rincian.';
             }
             $teksGagal = $text.' gagal dikirim: '.$detail.' (HTTP '.$status.', '.$url_erapor.')';
             Log::error('kirimDapodik gagal', ['text' => $text, 'url_erapor' => $url_erapor, 'status' => $status, 'message' => $pesanErap, 'errors' => (is_array($result) ? ($result['errors'] ?? null) : null), 'body' => mb_substr($rawBody, 0, 2000)]);
@@ -708,7 +706,7 @@ function kirimDapodik($data_sync, $text, $next, $url_erapor = NULL){
         } elseif ($status) {
             $detail = (is_string($pesanErap) && trim($pesanErap) !== '' && strtolower(trim($pesanErap)) !== 'server error')
                 ? $pesanErap
-                : (($rawBody !== '' && strtolower($rawBody) !== 'server error') ? mb_substr($rawBody, 0, 500) : 'e-Rapor membalas HTTP '.$status.' tanpa rincian (mode production). Cek log e-Rapor di VPS: /var/www/erapor/storage/logs/laravel.log, cari jam kirim ini.');
+                : (($rawBody !== '' && strtolower($rawBody) !== 'server error') ? mb_substr($rawBody, 0, 500) : 'e-Rapor membalas HTTP '.$status.' tanpa rincian.');
             $teksGagal = $text.' gagal dikirim: '.$detail.' (HTTP '.$status.', '.$url_erapor.')';
         } else {
             $teksGagal = $text.' gagal dikirim: tidak bisa terhubung ke e-Rapor ('.$url_erapor.'): '.$e->getMessage();
