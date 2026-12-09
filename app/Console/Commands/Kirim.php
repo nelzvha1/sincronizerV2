@@ -30,7 +30,7 @@ class Kirim extends Command
         $user = User::with('sekolah')->first();
         if($user){
             if($user->sekolah_id){
-                if($user->sekolah->url_erapor){
+                if($user->sekolah && $user->sekolah->url_erapor){
                     $list_data = [
                         'semua_data',
                         'ptk', 
@@ -43,8 +43,10 @@ class Kirim extends Command
                         'anggota_ekskul',
                         'dudi'
                     ];
-                    if($this->argument('satuan')){
-                    } else {
+                    // FIX: di kode lama, kalau argumen satuan diberikan, $satuan
+                    // tidak pernah diisi (blok if-nya kosong) lalu dipakai di bawah.
+                    $satuan = $this->argument('satuan');
+                    if(!$satuan){
                         $satuan = $this->choice(
                             'Pilih data untuk di kirim ke e-Rapor SMK v8!',
                             $list_data
@@ -55,7 +57,7 @@ class Kirim extends Command
                     if($satuan != 'semua_data'){
                         if($data->contains($satuan)){
                             $dapodik = $this->kirim_data($satuan, $user);
-                            $this->info($dapodik['notif']['text']);
+                            $this->info($dapodik['text'] ?? 'Gagal mengirim data');
                         } else {
                             $this->error('Permintaan '.$satuan.' tidak ditemukan');
                         }
@@ -63,7 +65,7 @@ class Kirim extends Command
                         $data->forget(0);
                         foreach($data as $d){
                             $dapodik = $this->kirim_data($d, $user);
-                            $this->info($dapodik['notif']['text']);
+                            $this->info($dapodik['text'] ?? 'Gagal mengirim data');
                         }
                     }
                 } else {
@@ -78,65 +80,71 @@ class Kirim extends Command
     }
     private function kirim_data($aksi, $user){
         $semester = Semester::where('periode_aktif', 1)->first();
-        //$text = 'Data Dapodik';
-        $items = [];
-        $next = FALSE;
-        if($aksi){
-            if($aksi == 'ptk'){
-                $items = getPtk($user->sekolah_id, $semester->tahun_ajaran_id);
-                $text = 'Data PTK';
-                $next = 'rombongan_belajar';
-            }
-            if($aksi == 'rombongan_belajar'){
-                $items = getRombonganBelajar($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id);
-                $text = 'Data Rombongan Belajar';
-                $next = 'peserta_didik_aktif';
-            }
-            if($aksi == 'peserta_didik_aktif'){
-                $items = getPd(1, $user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id);
-                $text = 'Data Peserta Didik Aktif';
-                $next = 'peserta_didik_keluar';
-            }
-            if($aksi == 'peserta_didik_keluar'){
-                $items = getPd(0, $user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id);
-                $text = 'Data Peserta Didik Keluar';
-                $next = 'anggota_rombel_pilihan';
-            }
-            if($aksi == 'anggota_rombel_pilihan'){
-                $items = getAnggotaPilihan($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id);
-                $text = 'Data Anggota Rombel Matpel Pilihan';
-                $next = 'pembelajaran';
-            }
-            if($aksi == 'pembelajaran'){
-                $items = getPembelajaran($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id);
-                $text = 'Data Pembelajaran';
-                $next = 'ekstrakurikuler';
-            }
-            if($aksi == 'ekstrakurikuler'){
-                $items = getEkskul($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id);
-                $text = 'Data Ekstrakurikuler';
-                $next = 'anggota_ekskul';
-            }
-            if($aksi == 'anggota_ekskul'){
-                $items = getAnggotaEkskul($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id);
-                $text = 'Data Anggota Ekstrakurikuler';
-                $next = 'dudi';
-            }
-            if($aksi == 'dudi'){
-                $items = getDudi($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id);
-                $text = 'Data DUDI';
-                $next = FALSE;
-            }
-            $data_sync = [
-                'sekolah_id' => $user->sekolah_id,
-                'npsn' => $user->sekolah->npsn,
-                'tahun_ajaran_id' => $semester->tahun_ajaran_id,
-                'semester_id' => $semester->semester_id,
-                'table' => $aksi,
-                'json' => prepare_send(json_encode($items)),
+        if(!$semester){
+            return [
+                'color' => 'error',
+                'icon' => 'tabler-xbox-x',
+                'title' => 'Gagal!',
+                'text' => 'Semester aktif tidak ditemukan',
+                'next' => FALSE,
             ];
-            $data = kirimDapodik($data_sync, $text, $next, $user->sekolah->url_erapor);
-            return $data;
+        }
+        if(!$aksi){
+            return [
+                'color' => 'error',
+                'icon' => 'tabler-xbox-x',
+                'title' => 'Gagal!',
+                'text' => 'Aksi tidak dikenal',
+                'next' => FALSE,
+            ];
+        }
+        // FIX: di kode lama, get*() dipanggil TANPA argumen $data_sync (wajib),
+        // sehingga selalu fatal ArgumentCountError — perintah kirim:dapodik
+        // tidak pernah bisa jalan sama sekali. Selain itu $text/$next baru
+        // diisi SETELAH get*() dipanggil, dan hasilnya ($items) yang isinya
+        // cuma array status "Berhasil!" malah dikirim ulang lewat kirimDapodik
+        // sebagai data. Sekarang: susun $data_sync dulu, get*() yang mengirim
+        // datanya sendiri per chunk, dan kembalikan statusnya langsung.
+        $map = [
+            'ptk' => ['Data PTK', 'rombongan_belajar'],
+            'rombongan_belajar' => ['Data Rombongan Belajar', 'peserta_didik_aktif'],
+            'peserta_didik_aktif' => ['Data Peserta Didik Aktif', 'peserta_didik_keluar'],
+            'peserta_didik_keluar' => ['Data Peserta Didik Keluar', 'anggota_rombel_pilihan'],
+            'anggota_rombel_pilihan' => ['Data Anggota Rombel Matpel Pilihan', 'pembelajaran'],
+            'pembelajaran' => ['Data Pembelajaran', 'ekstrakurikuler'],
+            'ekstrakurikuler' => ['Data Ekstrakurikuler', 'anggota_ekskul'],
+            'anggota_ekskul' => ['Data Anggota Ekstrakurikuler', 'dudi'],
+            'dudi' => ['Data DUDI', FALSE],
+        ];
+        if(!isset($map[$aksi])){
+            return [
+                'color' => 'error',
+                'icon' => 'tabler-xbox-x',
+                'title' => 'Gagal!',
+                'text' => 'Permintaan '.$aksi.' tidak ditemukan',
+                'next' => FALSE,
+            ];
+        }
+        [$text, $next] = $map[$aksi];
+        $data_sync = [
+            'sekolah_id' => $user->sekolah_id,
+            'npsn' => $user->sekolah->npsn,
+            'tahun_ajaran_id' => $semester->tahun_ajaran_id,
+            'semester_id' => $semester->semester_id,
+            'table' => $aksi,
+            'text' => $text,
+            'next' => $next,
+        ];
+        switch($aksi){
+            case 'ptk': return getPtk($user->sekolah_id, $semester->tahun_ajaran_id, $data_sync);
+            case 'rombongan_belajar': return getRombonganBelajar($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id, $data_sync);
+            case 'peserta_didik_aktif': return getPd(1, $user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id, $data_sync);
+            case 'peserta_didik_keluar': return getPd(0, $user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id, $data_sync);
+            case 'anggota_rombel_pilihan': return getAnggotaPilihan($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id, $data_sync);
+            case 'pembelajaran': return getPembelajaran($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id, $data_sync);
+            case 'ekstrakurikuler': return getEkskul($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id, $data_sync);
+            case 'anggota_ekskul': return getAnggotaEkskul($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id, $data_sync);
+            case 'dudi': return getDudi($user->sekolah_id, $semester->tahun_ajaran_id, $semester->semester_id, $data_sync);
         }
     }
 }
